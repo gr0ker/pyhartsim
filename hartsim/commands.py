@@ -1018,6 +1018,11 @@ class Cmd51Reply (PayloadSequence):
 
     @classmethod
     def create(cls, device: HartDevice, request: Cmd51Request):
+        selections = (request.pv_selection, request.sv_selection,
+                      request.tv_selection, request.qv_selection)
+        if any(s.get_value() not in device.dynamic_variables for s in selections):
+            # Commands 1 and 3 could not read such an assignment.
+            return ErrorReply.create(device, U8(2))  # Invalid Selection
         device.pv_selection.set_value(request.pv_selection.get_value())
         device.sv_selection.set_value(request.sv_selection.get_value())
         device.tv_selection.set_value(request.tv_selection.get_value())

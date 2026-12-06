@@ -75,6 +75,8 @@ def execute(simulator: Simulator, line: str) -> str:
         return _execute(simulator, line.split())
     except ControlError as e:
         return ERROR_PREFIX + str(e)
+    except Exception as e:  # noqa: BLE001 — a bad line must not stop the shared simulator
+        return f'{ERROR_PREFIX}{line.strip()!r} failed: {type(e).__name__}: {e}'
 
 
 def _execute(simulator: Simulator, words: list[str]) -> str:

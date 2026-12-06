@@ -45,7 +45,8 @@ They are defined in `hartsim/stand.py`.
 
 Every device keeps the Configuration Changed flag (bit 6 of the device status)
 separately for the primary and the secondary master. Command 51 sets both flags
-and increments the configuration change counter; command 38 resets the flag of
+and increments the configuration change counter (a selection the device has no
+slot for is refused with response code 2); command 38 resets the flag of
 the master that sent it (a counter mismatch answers response code 9 and keeps
 the flag). A device built with `supports_cmd38=False` answers command 38 with
 response code 64.

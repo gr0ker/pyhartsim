@@ -79,6 +79,18 @@ class TestControlErrors(unittest.TestCase):
     def setUp(self):
         self.simulator = Simulator(create_devices())
 
+    def test_an_unexpected_failure_is_answered_not_raised(self):
+        # command 31 without its extended command number
+        answer = execute(self.simulator, 'send 0 31')
+        self.assertTrue(answer.startswith('error: '))
+        self.assertIn('StopIteration', answer)
+
+    def test_assign_of_a_missing_slot_is_refused(self):
+        answer = execute(self.simulator, 'assign 0 244 1 2 3')
+        self.assertIn('response code 2', answer)
+        reply, _ = self.simulator.reply(primary_request(3))
+        self.assertEqual(reply.data[0], 0)
+
     def test_errors(self):
         for line, expected in [
                 ('', 'empty command'),

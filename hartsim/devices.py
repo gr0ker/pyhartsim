@@ -142,7 +142,9 @@ class HartDevice:
             (self.config_change_counter.get_value() + 1) & 0xFFFF)
 
     def is_config_changed(self, is_primary_master: bool) -> bool:
-        return self.config_changed_primary if is_primary_master            else self.config_changed_secondary
+        if is_primary_master:
+            return self.config_changed_primary
+        return self.config_changed_secondary
 
     def reset_config_changed(self, is_primary_master: bool):
         if is_primary_master:

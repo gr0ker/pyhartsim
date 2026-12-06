@@ -79,6 +79,17 @@ class TestConfigurationChangedFlag(unittest.TestCase):
         self.assertEqual(status(handle_request(device, 3, [])), 0x10 | CONFIG_CHANGED_MASK)
 
 
+class TestInvalidSelection(unittest.TestCase):
+    def test_cmd51_rejects_a_selection_the_device_does_not_have(self):
+        device = make_device()
+        reply = handle_request(device, 51, bytearray([4, 1, 2, 3]))
+        self.assertEqual(reply[0], 2)
+        self.assertEqual(device.pv_selection.get_value(), 0)
+        self.assertEqual(device.config_change_counter.get_value(), 0)
+        self.assertFalse(device.config_changed_primary)
+        self.assertEqual(handle_request(device, 3, [])[0], 0)
+
+
 class TestCommand38(unittest.TestCase):
     def test_resets_only_the_flag_of_the_sender(self):
         device = make_device()
