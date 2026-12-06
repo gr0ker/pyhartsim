@@ -117,7 +117,7 @@ class HartDevice:
         index = 0
         for variableCode in self.device_variables.keys():
             phase = 2 * math.pi * index / len(self.device_variables)
-            new_value = min_value + (1 + math.sin((time.time() - phase) / 32)) / 2 * values_range
+            new_value = min_value + (1 + math.sin(time.time() / 32 - phase)) / 2 * values_range
             variable = self.device_variables[variableCode]
 
             if variableCode in self.simulated_variables.keys():

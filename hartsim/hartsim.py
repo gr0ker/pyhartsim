@@ -52,6 +52,7 @@ device3051 = HartDevice(
         3: 3,
     },
     polling_address=U8(0),
+    pv_selection=U8(3),
     # long_address=0x3FFFFFFFFF & 0x268F123456,
     # expanded_device_type=U16(0x268F),
     long_address=0x3FFFFFFFFF & 0x9972123456,
@@ -84,6 +85,7 @@ device150 = HartDevice(
     polling_address=U8(1),
     long_address=0x3FFFFFFFFF & 0x2606789ABC,
     expanded_device_type=U16(0x2606),
+    device_revision=U8(9),
     device_id=U24(0x789ABC),
     hart_tag=PackedAscii(8, "3051 r9"),
     hart_long_tag=Ascii(32, "This is 3051 rev 9        "))
