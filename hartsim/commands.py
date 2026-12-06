@@ -1,11 +1,17 @@
 from dataclasses import dataclass
 from .payloads import F32, F32Array, U16, U24, U32, U8, Ascii, GreedyU8Array, PackedAscii
 from .payloads import PayloadSequence
-from .devices import HartDevice
+from .devices import CONFIG_CHANGED_MASK, HartDevice
+
+# Response code byte: bit 7 set = communication error, the second byte is then
+# not the Device Status.
+COMMUNICATION_ERROR_MASK = 0x80
 
 
-def handle_request(device: HartDevice, command_number: int, data: bytearray)\
-        -> bytearray:
+def handle_request(device: HartDevice, command_number: int, data: bytearray,
+                   is_primary_master: bool = True) -> list[int]:
+    """Builds the reply data (response code, device status, data) to a
+    request from the primary or the secondary master."""
     is_extended_command = command_number == 31
     if is_extended_command:
         request = Cmd31Request()
@@ -14,7 +20,8 @@ def handle_request(device: HartDevice, command_number: int, data: bytearray)\
         data = request.request_data
 
     try:
-        payload = _dispatch_command(device, command_number, data)
+        payload = _dispatch_command(
+            device, command_number, data, is_primary_master)
     except StopIteration:
         payload = ErrorReply.create(device, U8(5))
 
@@ -27,10 +34,17 @@ def handle_request(device: HartDevice, command_number: int, data: bytearray)\
             GreedyU8Array(bytearray(payload)[2:]))
         command_number = 31
 
-    return list(payload)
+    reply = list(payload)
+    if len(reply) >= 2 and not reply[0] & COMMUNICATION_ERROR_MASK:
+        # Bit 6 is the requesting master's Configuration Changed flag.
+        reply[1] &= ~CONFIG_CHANGED_MASK & 0xFF
+        if device.is_config_changed(is_primary_master):
+            reply[1] |= CONFIG_CHANGED_MASK
+    return reply
 
 
-def _dispatch_command(device: HartDevice, command_number: int, data: bytearray):
+def _dispatch_command(device: HartDevice, command_number: int, data: bytearray,
+                      is_primary_master: bool = True):
     if command_number == 0:
         # TODO move logic to HartDevice class
         if device.universal_revision.get_value() == 5:
@@ -75,6 +89,8 @@ def _dispatch_command(device: HartDevice, command_number: int, data: bytearray):
         payload = Cmd36Reply.create(device)
     elif command_number == 37:
         payload = Cmd37Reply.create(device)
+    elif command_number == 38 and device.supports_cmd38:
+        payload = Cmd38Reply.create(device, data, is_primary_master)
     elif command_number == 40:
         request = Cmd40Request()
         request.deserialize(iter(data))
@@ -854,6 +870,37 @@ class Cmd37Reply(PayloadSequence):
             device_status=device.device_status)
 
 @dataclass
+class Cmd38Reply(PayloadSequence):
+    response_code: U8 = U8()
+    device_status: U8 = U8()
+    config_change_counter: U16 = U16(is_optional=True)
+
+    @classmethod
+    def create(cls, device: HartDevice, data: bytearray, is_primary_master: bool):
+        """Resets the Configuration Changed flag of the requesting master
+        (TS20127 §6.23). A HART 7 master sends the counter it saw: on a
+        mismatch the flag stays set (response code 9). No request data = a
+        HART 6 or older master: the flag is reset. HART 5 devices have no
+        counter and return no data."""
+        request = list(data)
+        has_counter = device.universal_revision.get_value() >= 6
+        if has_counter and len(request) == 1:
+            return ErrorReply.create(device, U8(5))
+        if has_counter and len(request) >= 2:
+            counter = (request[0] << 8) | request[1]
+            if counter != device.config_change_counter.get_value():
+                return ErrorReply.create(device, U8(9))
+        device.reset_config_changed(is_primary_master)
+        payload = cls(
+            device_status=device.device_status,
+            config_change_counter=U16(
+                device.config_change_counter.get_value(), is_optional=True))
+        if not has_counter:
+            payload.config_change_counter.skip()
+        return payload
+
+
+@dataclass
 class Cmd40Request (PayloadSequence):
     loop_current: F32 = F32()
 
@@ -971,10 +1018,16 @@ class Cmd51Reply (PayloadSequence):
 
     @classmethod
     def create(cls, device: HartDevice, request: Cmd51Request):
+        selections = (request.pv_selection, request.sv_selection,
+                      request.tv_selection, request.qv_selection)
+        if any(s.get_value() not in device.dynamic_variables for s in selections):
+            # Commands 1 and 3 could not read such an assignment.
+            return ErrorReply.create(device, U8(2))  # Invalid Selection
         device.pv_selection.set_value(request.pv_selection.get_value())
         device.sv_selection.set_value(request.sv_selection.get_value())
         device.tv_selection.set_value(request.tv_selection.get_value())
         device.qv_selection.set_value(request.qv_selection.get_value())
+        device.mark_config_changed()
         payload = cls(
             device_status=device.device_status,
             pv_selection=device.pv_selection,

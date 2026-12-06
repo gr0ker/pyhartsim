@@ -1,9 +1,13 @@
+import copy
 import math
 import sys
 import time
 from array import array
-from dataclasses import dataclass, field
-from .payloads import F32, U16, U24, U8, Ascii, PackedAscii
+from dataclasses import dataclass, field, fields
+from .payloads import F32, U16, U24, U8, Ascii, PackedAscii, Payload
+
+# Device Status bit 6: Configuration Changed (TS20127 §6.23).
+CONFIG_CHANGED_MASK = 0x40
 
 
 @dataclass
@@ -84,6 +88,18 @@ class HartDevice:
     waveform_marker_1: float = 8.0
     waveform_marker_2: float = 16.0
     waveform_initialized: float = 1.0
+    # Configuration Changed: one flag per master (TS20127 §6.23); any
+    # configuration change sets both, command 38 resets the sender's one.
+    # Bit 6 of the Device Status byte in a reply is taken from these flags.
+    config_changed_primary: bool = False
+    config_changed_secondary: bool = False
+    supports_cmd38: bool = True
+    # Faults switched on the fly by the control input (hartsim.control):
+    # a silent device does not answer at all; reply_lengths cuts the reply
+    # to a command down to the given byte count (response code and device
+    # status included), the frame stays valid.
+    is_silent: bool = False
+    reply_lengths: dict[int, int] = field(default_factory=dict)
     # Device Variables
     # pressure: DeviceVariable = DeviceVariable(12, 1.2345, 65, 192)
     # temperature: DeviceVariable = DeviceVariable(32, 23.456, 0, 192)
@@ -109,6 +125,33 @@ class HartDevice:
     #     3: 3,
     # }
 
+    def __post_init__(self):
+        # A payload default (U8(0), U16(0), ...) is one object shared by every
+        # device that does not pass its own: give each device its own copy, so
+        # writing one device's counter or PV assignment does not change others.
+        for f in fields(self):
+            value = getattr(self, f.name)
+            if isinstance(value, Payload) and value is f.default:
+                setattr(self, f.name, copy.deepcopy(value))
+
+    def mark_config_changed(self):
+        """A configuration item changed: both flags set, counter moved."""
+        self.config_changed_primary = True
+        self.config_changed_secondary = True
+        self.config_change_counter.set_value(
+            (self.config_change_counter.get_value() + 1) & 0xFFFF)
+
+    def is_config_changed(self, is_primary_master: bool) -> bool:
+        if is_primary_master:
+            return self.config_changed_primary
+        return self.config_changed_secondary
+
+    def reset_config_changed(self, is_primary_master: bool):
+        if is_primary_master:
+            self.config_changed_primary = False
+        else:
+            self.config_changed_secondary = False
+
     def update_variables(self):
         self.loop_current.set_value(3.5 + (1 + math.sin(time.time() / 36)) / 2 * 17)
         min_value = -5.
@@ -117,7 +160,7 @@ class HartDevice:
         index = 0
         for variableCode in self.device_variables.keys():
             phase = 2 * math.pi * index / len(self.device_variables)
-            new_value = min_value + (1 + math.sin((time.time() - phase) / 32)) / 2 * values_range
+            new_value = min_value + (1 + math.sin(time.time() / 32 - phase)) / 2 * values_range
             variable = self.device_variables[variableCode]
 
             if variableCode in self.simulated_variables.keys():
